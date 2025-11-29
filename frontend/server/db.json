@@ -1,0 +1,25 @@
+{
+    "songs": [
+        {
+            "id": "local-1",
+            "name": "Marvel Anthem",
+            "artists": [
+                {
+                    "name": "A.R. Rahman"
+                }
+            ],
+            "album": {
+                "name": "Marvel Anthem",
+                "images": [
+                    {
+                        "url": "https://img.youtube.com/vi/C_K3EcbVmHI/0.jpg"
+                    }
+                ]
+            },
+            "preview_url": "/songs/marvel_anthem_hq.mp3",
+            "external_urls": {
+                "spotify": "https://www.youtube.com/watch?v=C_K3EcbVmHI"
+            }
+        }
+    ]
+}

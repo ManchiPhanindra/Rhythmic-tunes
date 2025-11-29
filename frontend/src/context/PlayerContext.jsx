@@ -50,7 +50,7 @@ export function PlayerProvider({ children }) {
   const [deviceId, setDeviceId] = useState(null);
   const [connected, setConnected] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  
+
   // Update ref when isPlaying changes
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -67,7 +67,8 @@ export function PlayerProvider({ children }) {
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState('off'); // 'off' | 'one' | 'all'
   const [likedTracks, setLikedTracks] = useState(new Set()); // Set of track IDs that are liked
-  
+  const [playlists, setPlaylists] = useState([]); // Array of user playlists
+
   // Refs to store latest values for use in event handlers
   const repeatRef = useRef(repeat);
   const currentTrackRef = useRef(currentTrack);
@@ -76,20 +77,20 @@ export function PlayerProvider({ children }) {
   const playTrackRef = useRef(null);
   const nextRef = useRef(null);
   const isManualNextRef = useRef(false); // Flag to prevent auto-next when manually clicking next
-  
+
   // Update refs when values change
   useEffect(() => {
     repeatRef.current = repeat;
   }, [repeat]);
-  
+
   useEffect(() => {
     currentTrackRef.current = currentTrack;
   }, [currentTrack]);
-  
+
   useEffect(() => {
     queueRef.current = queue;
   }, [queue]);
-  
+
   useEffect(() => {
     currentIndexRef.current = currentIndex;
   }, [currentIndex]);
@@ -97,7 +98,7 @@ export function PlayerProvider({ children }) {
   // Check if user has Premium account
   useEffect(() => {
     if (!token) return;
-    
+
     const checkPremium = async () => {
       try {
         const response = await fetch('https://api.spotify.com/v1/me', {
@@ -111,46 +112,22 @@ export function PlayerProvider({ children }) {
         console.warn('Could not check Premium status:', e);
       }
     };
-    
+
     checkPremium();
   }, [token]);
 
-  // Load liked tracks on mount and refresh function
-  const refreshLikedTracks = async () => {
-    if (!token) return;
-    
-    try {
-      let allLikedIds = new Set();
-      let nextUrl = 'https://api.spotify.com/v1/me/tracks?limit=50';
-      
-      while (nextUrl) {
-        const response = await fetch(nextUrl, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (response.ok) {
-          const data = await response.json();
-          if (data.items && Array.isArray(data.items)) {
-            data.items.forEach(item => {
-              if (item.track && item.track.id) {
-                allLikedIds.add(item.track.id);
-              }
-            });
-          }
-          nextUrl = data.next;
-        } else {
-          break;
-        }
-      }
-      
-      setLikedTracks(allLikedIds);
-    } catch (e) {
-      console.warn('Could not load liked tracks:', e);
-    }
-  };
-
+  // Load liked tracks and playlists locally from localStorage on mount
   useEffect(() => {
-    refreshLikedTracks();
-  }, [token]);
+    const savedLikes = localStorage.getItem('likedTracks');
+    if (savedLikes) {
+      setLikedTracks(new Set(JSON.parse(savedLikes)));
+    }
+
+    const savedPlaylists = localStorage.getItem('userPlaylists');
+    if (savedPlaylists) {
+      setPlaylists(JSON.parse(savedPlaylists));
+    }
+  }, []);
 
   // Load SDK and create player when token available
   useEffect(() => {
@@ -180,14 +157,14 @@ export function PlayerProvider({ children }) {
 
         let lastTrackId = null;
         let trackEndTimeout = null;
-        
+
         // Helper function to handle track end for SDK mode - plays next immediately
         const handleTrackEndForSDK = () => {
           const currentRepeat = repeatRef.current;
           const currentTrackValue = currentTrackRef.current;
           const currentQueue = queueRef.current;
           const currentIdx = currentIndexRef.current;
-          
+
           if (currentRepeat === 'one') {
             // Repeat current track immediately
             if (currentTrackValue && playTrackRef.current) {
@@ -200,7 +177,7 @@ export function PlayerProvider({ children }) {
             } else {
               nextIdx = currentIdx + 1;
             }
-            
+
             if (nextIdx < currentQueue.length && playTrackRef.current) {
               // Update index and play immediately
               setCurrentIndex(nextIdx);
@@ -217,7 +194,7 @@ export function PlayerProvider({ children }) {
             setPositionMs(0);
           }
         };
-        
+
         playerInstance.addListener('player_state_changed', (state) => {
           if (!state) {
             setIsPlaying(false);
@@ -233,35 +210,38 @@ export function PlayerProvider({ children }) {
             }
             return;
           }
-          
-          const wasPlaying = isPlayingRef.current;
+
           const isNowPlaying = !state.paused;
+          const wasPlaying = isPlayingRef.current; // Capture previous state
           setIsPlaying(isNowPlaying);
           isPlayingRef.current = isNowPlaying;
           setPositionMs(state.position);
           setDurationMs(state.duration);
-          
+
           const track = state.track_window?.current_track;
           if (track) {
             const newTrackId = track.id;
-            // Track changed - previous track ended, immediately play next
-            // But only if it's not a manual next button click
-            if (lastTrackId && lastTrackId !== newTrackId && lastTrackId !== null && !isManualNextRef.current) {
-              // Immediately handle track end without delay
-              handleTrackEndForSDK();
+            // Only update current track info, don't trigger auto-next
+            if (lastTrackId !== newTrackId) {
+              lastTrackId = newTrackId;
+              setCurrentTrack({
+                uri: track.uri,
+                id: track.id,
+                title: track.name,
+                artists: track.artists?.map(a => a.name).join(', '),
+                album: track.album?.name,
+                image: track.album?.images?.[0]?.url,
+              });
             }
-            lastTrackId = newTrackId;
-            
-            setCurrentTrack({
-              uri: track.uri,
-              id: track.id,
-              title: track.name,
-              artists: track.artists?.map(a=>a.name).join(', '),
-              album: track.album?.name,
-              image: track.album?.images?.[0]?.url,
-            });
           }
-          
+
+          // Detect track end (paused=true, position=0, and we were playing)
+          // Note: Spotify SDK resets position to 0 and pauses when track ends
+          if (state.paused && state.position === 0 && wasPlaying && !state.loading) {
+            console.log('Track ended detected in SDK, triggering next...');
+            handleTrackEndForSDK();
+          }
+
           // Update position every second when playing (only if not paused)
           if (isNowPlaying && !sdkUpdateIntervalRef.current) {
             sdkUpdateIntervalRef.current = setInterval(async () => {
@@ -271,26 +251,11 @@ export function PlayerProvider({ children }) {
                   // Only update if still playing
                   if (currentState && !currentState.paused) {
                     setPositionMs(currentState.position);
-                    // Check if track is about to end (within last 500ms)
-                    if (currentState.position > 0 && currentState.duration > 0) {
-                      const remaining = currentState.duration - currentState.position;
-                      if (remaining < 500 && remaining > 0 && !trackEndTimeout) {
-                        // Track is about to end, immediately prepare next track
-                        trackEndTimeout = setTimeout(() => {
-                          handleTrackEndForSDK();
-                          trackEndTimeout = null;
-                        }, remaining);
-                      }
-                    }
                   } else if (currentState && currentState.paused) {
                     // If paused, clear the interval
                     if (sdkUpdateIntervalRef.current) {
                       clearInterval(sdkUpdateIntervalRef.current);
                       sdkUpdateIntervalRef.current = null;
-                    }
-                    if (trackEndTimeout) {
-                      clearTimeout(trackEndTimeout);
-                      trackEndTimeout = null;
                     }
                   }
                 } catch (e) {
@@ -301,10 +266,6 @@ export function PlayerProvider({ children }) {
           } else if (!isNowPlaying && sdkUpdateIntervalRef.current) {
             clearInterval(sdkUpdateIntervalRef.current);
             sdkUpdateIntervalRef.current = null;
-            if (trackEndTimeout) {
-              clearTimeout(trackEndTimeout);
-              trackEndTimeout = null;
-            }
           }
         });
 
@@ -333,11 +294,11 @@ export function PlayerProvider({ children }) {
         sdkUpdateIntervalRef.current = null;
       }
       if (playerRef.current) {
-        try { playerRef.current.disconnect(); } catch {}
+        try { playerRef.current.disconnect(); } catch { }
         playerRef.current = null;
       }
       if (audioFallbackRef.current) {
-        try { audioFallbackRef.current.pause(); } catch {}
+        try { audioFallbackRef.current.pause(); } catch { }
         audioFallbackRef.current = null;
       }
     };
@@ -348,7 +309,7 @@ export function PlayerProvider({ children }) {
     if (!audioFallbackRef.current || playbackMode !== 'preview') return;
 
     const audio = audioFallbackRef.current;
-    
+
     const updateProgress = () => {
       // Only update if audio is actually playing
       if (audio && !audio.paused && !audio.ended) {
@@ -365,25 +326,25 @@ export function PlayerProvider({ children }) {
         updateProgress();
       }
     };
-    
+
     const handleLoadedMetadata = () => {
       if (audio.duration && !isNaN(audio.duration)) {
         setDurationMs(audio.duration * 1000);
       }
     };
-    
+
     const handleEnded = () => {
       // Immediately play next track when current track ends
       if (previewUpdateIntervalRef.current) {
         clearInterval(previewUpdateIntervalRef.current);
         previewUpdateIntervalRef.current = null;
       }
-      
+
       const currentRepeat = repeatRef.current;
       const currentTrackValue = currentTrackRef.current;
       const currentQueue = queueRef.current;
       const currentIdx = currentIndexRef.current;
-      
+
       if (currentRepeat === 'one') {
         // Repeat current track immediately
         if (currentTrackValue && playTrackRef.current) {
@@ -401,7 +362,7 @@ export function PlayerProvider({ children }) {
         } else {
           nextIdx = currentIdx + 1;
         }
-        
+
         if (nextIdx < currentQueue.length && playTrackRef.current) {
           // Update index and play immediately
           setCurrentIndex(nextIdx);
@@ -420,7 +381,7 @@ export function PlayerProvider({ children }) {
         setPositionMs(0);
       }
     };
-    
+
     const handlePlay = () => {
       setIsPlaying(true);
       // Start interval when playing starts
@@ -432,7 +393,7 @@ export function PlayerProvider({ children }) {
         }, 1000);
       }
     };
-    
+
     const handlePause = () => {
       setIsPlaying(false);
       // Clear interval when paused
@@ -527,15 +488,48 @@ export function PlayerProvider({ children }) {
     return shuffled;
   };
 
+  // Cache track details for liked songs
+  const cacheTrackDetails = (track) => {
+    if (!track || !track.id) return;
+
+    const cachedTracks = localStorage.getItem('cachedTrackDetails');
+    const trackCache = cachedTracks ? JSON.parse(cachedTracks) : {};
+
+    // Only cache if not already cached
+    if (!trackCache[track.id]) {
+      trackCache[track.id] = track;
+      localStorage.setItem('cachedTrackDetails', JSON.stringify(trackCache));
+    }
+  };
+
   // public: play track (tries SDK -> fallback preview -> show message)
   const playTrack = async (track, tracksArray = null) => {
     // Store in ref for use in event handlers
     playTrackRef.current = playTrack;
     // track can be either a Spotify track object, or an object with {uri, preview_url, external_urls, id, name, artists}
     if (!track) return;
+
+    // Stop all current playback first
+    if (audioFallbackRef.current) {
+      audioFallbackRef.current.pause();
+      audioFallbackRef.current = null;
+    }
+    if (playerRef.current && playbackMode === 'sdk') {
+      try {
+        await fetch('https://api.spotify.com/v1/me/player/pause', {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch (e) {
+        // Ignore pause errors
+      }
+    }
     
     setPlaybackError(null);
-    
+
+    // Cache track details for future use
+    cacheTrackDetails(track);
+
     const trackObj = {
       uri: track.uri || (track.id ? `spotify:track:${track.id}` : null),
       id: track.id,
@@ -543,27 +537,28 @@ export function PlayerProvider({ children }) {
       artists: track.artists ? (Array.isArray(track.artists) ? track.artists.map(a => a.name).join(', ') : track.artists) : '',
       image: track.album?.images?.[0]?.url || track.image,
       preview_url: track.preview_url,
+      is_local: track.id && String(track.id).startsWith('local-'),
     };
-    
+
     setCurrentTrack(trackObj);
-    
+
     // Update queue if tracksArray is provided (null means don't rebuild queue, use existing)
     if (tracksArray === null) {
       // Don't rebuild queue - just update current track (used for next/previous navigation)
       // Queue and index are already set correctly in next()/previous() functions
       // DO NOT update the index here - it's already correct
     } else if (tracksArray && Array.isArray(tracksArray) && tracksArray.length > 0) {
-      const trackIndex = tracksArray.findIndex(t => 
-        (t.id && track.id && t.id === track.id) || 
+      const trackIndex = tracksArray.findIndex(t =>
+        (t.id && track.id && t.id === track.id) ||
         (t.uri && trackObj.uri && t.uri === trackObj.uri)
       );
-      
+
       if (trackIndex !== -1) {
         let newQueue = [...tracksArray];
         if (shuffle) {
           newQueue = shuffleArray(newQueue);
-          const shuffledIndex = newQueue.findIndex(t => 
-            (t.id && track.id && t.id === track.id) || 
+          const shuffledIndex = newQueue.findIndex(t =>
+            (t.id && track.id && t.id === track.id) ||
             (t.uri && trackObj.uri && t.uri === trackObj.uri)
           );
           if (shuffledIndex !== -1) {
@@ -585,8 +580,8 @@ export function PlayerProvider({ children }) {
       setCurrentIndex(0);
     } else {
       // If we have a queue but track is not in it, try to find it
-      const existingIndex = queue.findIndex(t => 
-        (t.id && track.id && t.id === track.id) || 
+      const existingIndex = queue.findIndex(t =>
+        (t.id && track.id && t.id === track.id) ||
         (t.uri && trackObj.uri && t.uri === trackObj.uri)
       );
       if (existingIndex !== -1) {
@@ -595,7 +590,8 @@ export function PlayerProvider({ children }) {
     }
 
     // If SDK is connected and we have a deviceId, attempt to play via Web API on that device
-    if (playerRef.current && deviceId && token) {
+    // BUT only if it's NOT a local track
+    if (playerRef.current && deviceId && token && !trackObj.is_local) {
       try {
         // prefer uri array for the API
         const uri = track.uri || (track.id ? `spotify:track:${track.id}` : null);
@@ -612,7 +608,7 @@ export function PlayerProvider({ children }) {
 
     // Try to get preview URL from track object or fetch it
     let previewUrl = track.preview_url;
-    
+
     // If no preview URL in track object, try to fetch track details
     if (!previewUrl && track.id) {
       previewUrl = await fetchTrackDetails(track.id);
@@ -626,12 +622,12 @@ export function PlayerProvider({ children }) {
           audioFallbackRef.current.pause();
           audioFallbackRef.current = null;
         }
-        
+
         const a = new Audio(previewUrl);
         a.volume = volume;
         audioFallbackRef.current = a;
         setPlaybackMode('preview');
-        
+
         // Wait for audio to be ready (with timeout)
         await new Promise((resolve, reject) => {
           const timeout = setTimeout(() => reject(new Error('Audio load timeout')), 10000);
@@ -645,7 +641,7 @@ export function PlayerProvider({ children }) {
           }, { once: true });
           a.load();
         });
-        
+
         await a.play();
         setIsPlaying(true);
         setPositionMs(0);
@@ -658,7 +654,7 @@ export function PlayerProvider({ children }) {
     } else {
       // No preview URL available - provide helpful error message
       let errorMessage = 'This track does not have a preview available.';
-      
+
       if (userPremium === false) {
         errorMessage += ' Full playback requires Spotify Premium.';
       } else if (userPremium === null) {
@@ -668,7 +664,7 @@ export function PlayerProvider({ children }) {
       } else {
         errorMessage += ' Full playback requires Spotify Premium and the Web Playback SDK.';
       }
-      
+
       setPlaybackError(errorMessage);
       setPlaybackMode(null);
     }
@@ -695,10 +691,10 @@ export function PlayerProvider({ children }) {
 
   const resume = async () => {
     if (playbackMode === 'preview' && audioFallbackRef.current) {
-      try { 
-        await audioFallbackRef.current.play(); 
-        setIsPlaying(true); 
-        return; 
+      try {
+        await audioFallbackRef.current.play();
+        setIsPlaying(true);
+        return;
       } catch (e) {
         console.warn('Resume failed:', e);
       }
@@ -710,8 +706,8 @@ export function PlayerProvider({ children }) {
           headers: { Authorization: `Bearer ${token}` },
         });
         setIsPlaying(true);
-      } catch (e) { 
-        console.warn('resume failed', e); 
+      } catch (e) {
+        console.warn('resume failed', e);
       }
     }
   };
@@ -719,23 +715,20 @@ export function PlayerProvider({ children }) {
   const next = async () => {
     // Store in ref for use in event handlers
     nextRef.current = next;
-    
+
     // Prevent multiple rapid calls
     if (nextRef.current._isProcessing) {
       return;
     }
     nextRef.current._isProcessing = true;
-    
-    // Set flag to indicate manual next (prevents auto-next from interfering)
-    isManualNextRef.current = true;
-    
+
     try {
       // Stop current playback first
       if (audioFallbackRef.current) {
         audioFallbackRef.current.pause();
         audioFallbackRef.current = null;
       }
-      
+
       // If we have a queue, directly play next track from queue
       if (queue.length > 0 && currentIndex >= 0) {
         let nextIndex;
@@ -757,7 +750,7 @@ export function PlayerProvider({ children }) {
             return;
           }
         }
-        
+
         if (nextIndex < queue.length && nextIndex >= 0 && nextIndex !== currentIndex) {
           // Get the next track from current queue state
           const nextTrack = queue[nextIndex];
@@ -770,70 +763,87 @@ export function PlayerProvider({ children }) {
           }
         }
       }
-      
+
       // Fallback to Spotify API next (for SDK mode)
       if (playerRef.current && token && playbackMode === 'sdk') {
         try {
-          await fetch('https://api.spotify.com/v1/me/player/next', { 
-            method: 'POST', 
-            headers: { Authorization: `Bearer ${token}` } 
+          await fetch('https://api.spotify.com/v1/me/player/next', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` }
           });
           return;
-        } catch (e) { 
-          console.warn('next failed', e); 
+        } catch (e) {
+          console.warn('next failed', e);
         }
       }
-      
+
       // If no next track available, stop playback
       setIsPlaying(false);
       setPositionMs(0);
     } finally {
-      // Reset processing flag and manual next flag after a short delay
+      // Reset processing flag after a short delay
       setTimeout(() => {
         if (nextRef.current) {
           nextRef.current._isProcessing = false;
         }
-        isManualNextRef.current = false;
-      }, 500);
+      }, 300);
     }
   };
 
   const previous = async () => {
-    // If position is more than 3 seconds, restart current track
-    if (positionMs > 3000) {
-      await seek(0);
-      return;
-    }
-    
-    // If we have a queue, play previous track from queue
-    if (queue.length > 0 && currentIndex >= 0) {
-      let prevIndex;
-      if (shuffle) {
-        // In shuffle mode, pick random track
-        prevIndex = Math.floor(Math.random() * queue.length);
-      } else {
-        prevIndex = currentIndex - 1;
-        if (prevIndex < 0) {
-          prevIndex = queue.length - 1; // Wrap to end
+    if (previous._isProcessing) return;
+    previous._isProcessing = true;
+
+    try {
+      if (positionMs > 3000) {
+        await seek(0);
+        return;
+      }
+
+      if (audioFallbackRef.current) {
+        audioFallbackRef.current.pause();
+        audioFallbackRef.current = null;
+      }
+
+      const currentIdx = currentIndexRef.current;
+      const currentQueue = queueRef.current;
+
+      if (currentQueue && currentQueue.length > 0 && currentIdx >= 0) {
+        let prevIndex;
+
+        if (shuffle) {
+          do {
+            prevIndex = Math.floor(Math.random() * currentQueue.length);
+          } while (prevIndex === currentIdx && currentQueue.length > 1);
+        } else {
+          prevIndex = currentIdx - 1;
+          if (prevIndex < 0) {
+            if (repeat === 'all') {
+              prevIndex = currentQueue.length - 1;
+            } else {
+              await seek(0);
+              return;
+            }
+          }
         }
+
+        const prevTrack = currentQueue[prevIndex];
+        if (prevTrack) {
+          setCurrentIndex(prevIndex);
+          await playTrack(prevTrack, null);
+        }
+      } else if (playerRef.current && token && playbackMode === 'sdk') {
+        await fetch('https://api.spotify.com/v1/me/player/previous', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      } else {
+        await seek(0);
       }
-      
-      if (prevIndex >= 0 && prevIndex < queue.length) {
-        setCurrentIndex(prevIndex);
-        await playTrack(queue[prevIndex]);
-        return;
-      }
-    }
-    
-    // Fallback to Spotify API previous
-    if (playerRef.current && token) {
-      try {
-        await fetch('https://api.spotify.com/v1/me/player/previous', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-        return;
-      } catch (e) { console.warn('previous failed', e); }
-    }
-    if (audioFallbackRef.current) {
-      audioFallbackRef.current.currentTime = 0;
+    } finally {
+      setTimeout(() => {
+        previous._isProcessing = false;
+      }, 300);
     }
   };
 
@@ -852,17 +862,20 @@ export function PlayerProvider({ children }) {
         console.warn('seek failed', e);
       }
     }
-  };
+  }
 
 
   // Toggle shuffle
   const toggleShuffle = async () => {
+    console.log('toggleShuffle called, current:', shuffle);
     const newShuffle = !shuffle;
     setShuffle(newShuffle);
-    
+    console.log('newShuffle set to:', newShuffle);
+
     // If SDK mode, update Spotify shuffle state
     if (playerRef.current && token) {
       try {
+        console.log('Updating Spotify shuffle state...');
         await fetch(`https://api.spotify.com/v1/me/player/shuffle?state=${newShuffle}`, {
           method: 'PUT',
           headers: { Authorization: `Bearer ${token}` }
@@ -871,11 +884,11 @@ export function PlayerProvider({ children }) {
         console.warn('toggle shuffle failed', e);
       }
     }
-    
+
     // Reshuffle queue if enabled
     if (newShuffle && queue.length > 0) {
       const shuffled = shuffleArray(queue);
-      const currentTrackInQueue = shuffled.findIndex(t => 
+      const currentTrackInQueue = shuffled.findIndex(t =>
         t.id === currentTrack?.id || t.uri === currentTrack?.uri
       );
       if (currentTrackInQueue !== -1) {
@@ -889,15 +902,18 @@ export function PlayerProvider({ children }) {
 
   // Toggle repeat: off -> all -> one -> off
   const toggleRepeat = async () => {
+    console.log('toggleRepeat called, current:', repeat);
     const modes = ['off', 'all', 'one'];
     const currentModeIndex = modes.indexOf(repeat);
     const nextMode = modes[(currentModeIndex + 1) % modes.length];
     setRepeat(nextMode);
-    
+    console.log('newRepeat set to:', nextMode);
+
     // If SDK mode, update Spotify repeat state
     if (playerRef.current && token) {
       try {
         const spotifyState = nextMode === 'off' ? 'off' : nextMode === 'one' ? 'track' : 'context';
+        console.log('Updating Spotify repeat state to:', spotifyState);
         await fetch(`https://api.spotify.com/v1/me/player/repeat?state=${spotifyState}`, {
           method: 'PUT',
           headers: { Authorization: `Bearer ${token}` }
@@ -909,68 +925,111 @@ export function PlayerProvider({ children }) {
   };
 
   // Toggle like/save track
-  const toggleLike = async (trackId = null) => {
-    const trackIdToToggle = trackId || currentTrack?.id;
-    if (!trackIdToToggle || !token) {
-      console.warn('Cannot toggle like: missing trackId or token');
-      return false;
-    }
-    
-    const isLiked = likedTracks.has(trackIdToToggle);
-    const newLikedTracks = new Set(likedTracks);
-    
-    try {
-      if (isLiked) {
-        // Remove from liked tracks
-        const response = await fetch(`https://api.spotify.com/v1/me/tracks?ids=${trackIdToToggle}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        
-        if (response.ok || response.status === 200 || response.status === 204) {
-          newLikedTracks.delete(trackIdToToggle);
-          setLikedTracks(newLikedTracks);
-          // Refresh the full list to ensure sync
-          await refreshLikedTracks();
-          return true;
-        } else {
-          const errorText = await response.text().catch(() => 'Unknown error');
-          console.error('Failed to remove from liked tracks:', response.status, errorText);
-          if (response.status === 403) {
-            console.error('Missing user-library-modify scope. Please re-authenticate.');
-          }
-          return false;
-        }
+  const toggleLike = (trackId = null) => {
+    const idToToggle = trackId || currentTrack?.id;
+    if (!idToToggle) return false;
+
+    setLikedTracks(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(idToToggle)) {
+        newSet.delete(idToToggle);
       } else {
-        // Add to liked tracks
-        const response = await fetch(`https://api.spotify.com/v1/me/tracks?ids=${trackIdToToggle}`, {
-          method: 'PUT',
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        
-        if (response.ok || response.status === 200 || response.status === 201) {
-          newLikedTracks.add(trackIdToToggle);
-          setLikedTracks(newLikedTracks);
-          // Refresh the full list to ensure sync
-          await refreshLikedTracks();
-          return true;
-        } else {
-          const errorText = await response.text().catch(() => 'Unknown error');
-          console.error('Failed to add to liked tracks:', response.status, errorText);
-          if (response.status === 403) {
-            console.error('Missing user-library-modify scope. Please re-authenticate.');
-          }
-          return false;
-        }
+        newSet.add(idToToggle);
       }
-    } catch (e) {
-      console.error('toggle like failed', e);
-      return false;
-    }
+      localStorage.setItem('likedTracks', JSON.stringify([...newSet]));
+      return newSet;
+    });
+
+    return true;
   };
 
   // Check if current track is liked
   const isLiked = currentTrack?.id ? likedTracks.has(currentTrack.id) : false;
+
+  // Create playlist
+  const createPlaylist = (name) => {
+    const newPlaylist = {
+      id: Date.now().toString(),
+      name,
+      tracks: [],
+      created: new Date().toISOString(),
+      images: []
+    };
+
+    const updatedPlaylists = [...playlists, newPlaylist];
+    setPlaylists(updatedPlaylists);
+    localStorage.setItem('userPlaylists', JSON.stringify(updatedPlaylists));
+    return newPlaylist;
+  };
+
+  // Add track to playlist
+  const addToPlaylist = (playlistId, track) => {
+    if (!track || !track.id) return false;
+
+    const updatedPlaylists = playlists.map(playlist => {
+      if (playlist.id === playlistId) {
+        // Check if track already exists
+        if (playlist.tracks.some(t => t.id === track.id)) {
+          return playlist;
+        }
+
+        // Create proper track object for playlist
+        const playlistTrack = {
+          id: track.id,
+          name: track.title || track.name,
+          artists: Array.isArray(track.artists) ? track.artists :
+            typeof track.artists === 'string' ? [{ name: track.artists }] :
+              [{ name: 'Unknown Artist' }],
+          album: {
+            name: track.album || 'Unknown Album',
+            images: track.image ? [{ url: track.image }] : []
+          },
+          uri: track.uri,
+          preview_url: track.preview_url
+        };
+
+        return {
+          ...playlist,
+          tracks: [...playlist.tracks, playlistTrack]
+        };
+      }
+      return playlist;
+    });
+
+    setPlaylists(updatedPlaylists);
+    localStorage.setItem('userPlaylists', JSON.stringify(updatedPlaylists));
+
+    // Cache track details
+    cacheTrackDetails(track);
+
+    // Trigger storage event for other components
+    window.dispatchEvent(new Event('storage'));
+
+    return true;
+  };
+
+  // Remove track from playlist
+  const removeFromPlaylist = (playlistId, trackId) => {
+    const updatedPlaylists = playlists.map(playlist => {
+      if (playlist.id === playlistId) {
+        return {
+          ...playlist,
+          tracks: playlist.tracks.filter(t => t.id !== trackId)
+        };
+      }
+      return playlist;
+    });
+
+    setPlaylists(updatedPlaylists);
+    localStorage.setItem('userPlaylists', JSON.stringify(updatedPlaylists));
+  };
+
+  // Delete playlist
+  const deletePlaylist = (playlistId) => {
+    const updatedPlaylists = playlists.filter(p => p.id !== playlistId);
+    setPlaylists(updatedPlaylists);
+    localStorage.setItem('userPlaylists', JSON.stringify(updatedPlaylists));
+  };
 
   return (
     <PlayerContext.Provider value={{
@@ -997,9 +1056,15 @@ export function PlayerProvider({ children }) {
       toggleRepeat,
       isLiked,
       toggleLike,
+      likedTracks,
+      playlists,
+      createPlaylist,
+      addToPlaylist,
+      removeFromPlaylist,
+      deletePlaylist,
       queue,
       currentIndex,
-      refreshLikedTracks,
+
     }}>
       {children}
     </PlayerContext.Provider>

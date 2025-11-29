@@ -1,9 +1,22 @@
-import { FaStepBackward, FaStepForward, FaVolumeUp, FaRandom, FaRedo, FaRedoAlt, FaHeart } from 'react-icons/fa';
+import React, { useState, useEffect } from 'react';
+import { FaStepBackward, FaStepForward, FaVolumeUp, FaRandom, FaRedo, FaRedoAlt, FaHeart, FaPlus } from 'react-icons/fa';
 import { BsFillPlayFill, BsPauseFill } from 'react-icons/bs';
 import { usePlayer } from '../../context/PlayerContext';
 
 const Player = () => {
   const playerContext = usePlayer();
+  const [showPlaylistMenu, setShowPlaylistMenu] = useState(false);
+  
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (!event.target.closest('.relative')) {
+        setShowPlaylistMenu(false);
+      }
+    };
+    
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, []);
   
   // Safety check - provide default values if context is not available
   if (!playerContext) {
@@ -33,7 +46,9 @@ const Player = () => {
     repeat,
     toggleRepeat,
     isLiked,
-    toggleLike
+    toggleLike,
+    playlists,
+    addToPlaylist
   } = playerContext;
 
   const formatTime = (ms) => {
@@ -70,16 +85,74 @@ const Player = () => {
             <p className="text-sm font-medium text-white truncate">{currentTrack.title || 'Unknown Track'}</p>
             <p className="text-xs text-yellow-400 truncate">{playbackError}</p>
           </div>
+          
+          {/* Added controls for non-premium/error state */}
+          <div className="flex items-center gap-2 ml-4">
+            <button 
+              onClick={() => toggleLike()}
+              className={`transition-colors ${isLiked ? 'text-red-500 hover:text-red-400' : 'text-gray-400 hover:text-white'}`}
+              title={isLiked ? 'Remove from liked songs' : 'Save to liked songs'}
+            >
+              <FaHeart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+            </button>
+            <div className="relative">
+              <button 
+                onClick={() => setShowPlaylistMenu(!showPlaylistMenu)}
+                className="text-gray-400 hover:text-white transition-colors"
+                title="Add to playlist"
+              >
+                <FaPlus className="w-4 h-4" />
+              </button>
+              {showPlaylistMenu && (
+                <div className="absolute bottom-full left-0 mb-2 bg-gray-800 border border-gray-700 rounded-lg shadow-lg min-w-[200px] z-50">
+                  <div className="p-2">
+                    <div className="text-xs text-gray-400 mb-2 px-2">Add to playlist</div>
+                    {playlists.length === 0 ? (
+                      <div className="text-sm text-gray-400 px-2 py-1">No playlists yet</div>
+                    ) : (
+                      playlists.map(playlist => (
+                        <button
+                          key={playlist.id}
+                          onClick={() => {
+                            addToPlaylist(playlist.id, currentTrack);
+                            setShowPlaylistMenu(false);
+                          }}
+                          className="w-full text-left px-2 py-1 text-sm text-white hover:bg-gray-700 rounded transition-colors"
+                        >
+                          {playlist.name}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <a 
-            href={currentTrack.id ? `https://open.spotify.com/track/${currentTrack.id}` : '#'}
-            target="_blank"
-            rel="noreferrer"
-            className="px-4 py-2 btn-outline rounded-lg text-sm whitespace-nowrap"
-          >
-            Open in Spotify
-          </a>
+        
+        <div className="flex items-center gap-2 flex-shrink-0 ml-4">
+          {/* Spotify Embed for in-page playback */}
+          {currentTrack.id ? (
+            <iframe 
+              src={`https://open.spotify.com/embed/track/${currentTrack.id}?utm_source=generator&theme=0`} 
+              width="300" 
+              height="80" 
+              frameBorder="0" 
+              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" 
+              loading="lazy"
+              title="Spotify Player"
+              className="rounded-lg"
+            ></iframe>
+          ) : (
+            <a 
+              href={currentTrack.id ? `https://open.spotify.com/track/${currentTrack.id}` : '#'}
+              target="_blank"
+              rel="noreferrer"
+              className="px-4 py-2 btn-outline rounded-lg text-sm whitespace-nowrap"
+            >
+              Open in Spotify
+            </a>
+          )}
         </div>
       </div>
     );
@@ -100,18 +173,47 @@ const Player = () => {
           <p className="text-sm font-medium text-white truncate">{currentTrack.title || 'Unknown Track'}</p>
           <p className="text-xs text-gray-400 truncate">{currentTrack.artists || 'Unknown Artist'}</p>
         </div>
-        <button 
-          onClick={async () => {
-            const success = await toggleLike();
-            if (!success) {
-              console.warn('Failed to toggle like. You may need to re-authenticate with the required permissions.');
-            }
-          }}
-          className={`ml-4 transition-colors ${isLiked ? 'text-red-500 hover:text-red-400' : 'text-gray-400 hover:text-white'}`}
-          title={isLiked ? 'Remove from liked songs' : 'Save to liked songs'}
-        >
-          <FaHeart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
-        </button>
+        <div className="flex items-center gap-2 ml-4">
+          <button 
+            onClick={() => toggleLike()}
+            className={`transition-colors ${isLiked ? 'text-red-500 hover:text-red-400' : 'text-gray-400 hover:text-white'}`}
+            title={isLiked ? 'Remove from liked songs' : 'Save to liked songs'}
+          >
+            <FaHeart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+          </button>
+          <div className="relative">
+            <button 
+              onClick={() => setShowPlaylistMenu(!showPlaylistMenu)}
+              className="text-gray-400 hover:text-white transition-colors"
+              title="Add to playlist"
+            >
+              <FaPlus className="w-4 h-4" />
+            </button>
+            {showPlaylistMenu && (
+              <div className="absolute bottom-full left-0 mb-2 bg-gray-800 border border-gray-700 rounded-lg shadow-lg min-w-[200px] z-50">
+                <div className="p-2">
+                  <div className="text-xs text-gray-400 mb-2 px-2">Add to playlist</div>
+                  {playlists.length === 0 ? (
+                    <div className="text-sm text-gray-400 px-2 py-1">No playlists yet</div>
+                  ) : (
+                    playlists.map(playlist => (
+                      <button
+                        key={playlist.id}
+                        onClick={() => {
+                          addToPlaylist(playlist.id, currentTrack);
+                          setShowPlaylistMenu(false);
+                        }}
+                        className="w-full text-left px-2 py-1 text-sm text-white hover:bg-gray-700 rounded transition-colors"
+                      >
+                        {playlist.name}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Player controls */}

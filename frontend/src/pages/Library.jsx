@@ -16,39 +16,32 @@ export default function Library() {
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    if (!token) return;
-    
     const loadLibrary = async () => {
       setLoading(true);
       try {
-        // Load liked songs count
-        const likedResponse = await fetch('https://api.spotify.com/v1/me/tracks?limit=1', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (likedResponse.ok) {
-          const likedData = await likedResponse.json();
-          setLikedCount(likedData.total || 0);
-        } else if (likedResponse.status === 403) {
-          // Missing permissions - set count to 0 and don't show error
-          setLikedCount(0);
-        }
+        // Load liked songs count from localStorage
+        const savedLikes = localStorage.getItem('likedTracks');
+        const likedIds = savedLikes ? JSON.parse(savedLikes) : [];
+        setLikedCount(likedIds.length);
 
-        // Load playlists
-        const playlistsResponse = await fetch('https://api.spotify.com/v1/me/playlists?limit=50', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (playlistsResponse.ok) {
-          const playlistsData = await playlistsResponse.json();
-          setPlaylists(playlistsData.items || []);
-        }
+        // Load playlists from localStorage
+        const savedPlaylists = localStorage.getItem('userPlaylists');
+        const localPlaylists = savedPlaylists ? JSON.parse(savedPlaylists) : [];
+        setPlaylists(localPlaylists);
 
-        // Load recently played
-        const recentResponse = await fetch('https://api.spotify.com/v1/me/player/recently-played?limit=20', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (recentResponse.ok) {
-          const recentData = await recentResponse.json();
-          setRecentlyPlayed(recentData.items?.map(item => item.track) || []);
+        // Load recently played (only if token available)
+        if (token) {
+          try {
+            const recentResponse = await fetch('https://api.spotify.com/v1/me/player/recently-played?limit=20', {
+              headers: { Authorization: `Bearer ${token}` }
+            });
+            if (recentResponse.ok) {
+              const recentData = await recentResponse.json();
+              setRecentlyPlayed(recentData.items?.map(item => item.track) || []);
+            }
+          } catch (e) {
+            console.warn('Failed to load recently played:', e);
+          }
         }
       } catch (e) {
         console.error('Failed to load library:', e);
@@ -59,6 +52,22 @@ export default function Library() {
     
     loadLibrary();
   }, [token]);
+
+  // Listen for playlist changes
+  useEffect(() => {
+    const handleStorageChange = () => {
+      const savedPlaylists = localStorage.getItem('userPlaylists');
+      const localPlaylists = savedPlaylists ? JSON.parse(savedPlaylists) : [];
+      setPlaylists(localPlaylists);
+      
+      const savedLikes = localStorage.getItem('likedTracks');
+      const likedIds = savedLikes ? JSON.parse(savedLikes) : [];
+      setLikedCount(likedIds.length);
+    };
+    
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, []);
 
   const filteredPlaylists = playlists.filter(playlist =>
     playlist.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -235,7 +244,7 @@ export default function Library() {
                 {filteredPlaylists.map((playlist) => (
                   <div
                     key={playlist.id}
-                    onClick={() => navigate(`/playlists`)}
+                    onClick={() => navigate(`/local-playlists`)}
                     className="card cursor-pointer hover:bg-gray-700/70 transition-all group"
                   >
                     {playlist.images?.[0]?.url ? (
@@ -256,7 +265,7 @@ export default function Library() {
                     )}
                     <h4 className="font-medium text-white truncate text-sm mb-1">{playlist.name}</h4>
                     <p className="text-xs text-gray-400">
-                      {playlist.tracks?.total || 0} {playlist.tracks?.total === 1 ? 'song' : 'songs'}
+                      {playlist.tracks?.length || 0} {playlist.tracks?.length === 1 ? 'song' : 'songs'}
                     </p>
                   </div>
                 ))}

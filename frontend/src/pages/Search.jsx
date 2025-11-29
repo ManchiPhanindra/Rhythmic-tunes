@@ -2,7 +2,9 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
+import { useSearch } from '../context/SearchContext';
 import { searchTracks, getRecommendations } from '../services/spotify';
+import { searchLocalTracks } from '../services/localApi';
 
 // Simple song card inline — replace with SongCard component if you make one
 function SongRow({ t, onPlay }) {
@@ -11,8 +13,8 @@ function SongRow({ t, onPlay }) {
     <div className="card flex items-center justify-between hover:bg-gray-700/70 transition-colors">
       <div className="flex items-center gap-4 flex-1 min-w-0">
         {t.album?.images?.[0]?.url && (
-          <img 
-            src={t.album.images[0].url} 
+          <img
+            src={t.album.images[0].url}
             alt={t.name}
             className="w-12 h-12 rounded object-cover"
           />
@@ -37,16 +39,18 @@ function SongRow({ t, onPlay }) {
 export default function Search() {
   const { auth } = useAuth();
   const { playTrack } = usePlayer();
+  const {
+    query: q, setQuery: setQ,
+    results, setResults,
+    recommendations, setRecommendations
+  } = useSearch();
   const token = auth?.access_token;
-  const [q, setQ] = useState('');
-  const [results, setResults] = useState([]);
-  const [recommendations, setRecommendations] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [err, setErr] = useState(null);
 
   const onSearch = async (e) => {
-    e && e.preventDefault();
+    if (e) e.preventDefault();
     if (!q) {
       setErr('Please enter a search term');
       return;
@@ -55,39 +59,44 @@ export default function Search() {
       setErr('Not authenticated. Please sign in first.');
       return;
     }
-    
+
     setErr(null);
     setLoading(true);
     setResults([]);
     setRecommendations([]);
-    
+
     try {
       console.log('Searching for:', q);
-      const res = await searchTracks(q, token, 30);
-      console.log('Search results:', res);
-      
-      if (!res || !res.tracks) {
+      const [spotifyRes, localSongs] = await Promise.all([
+        searchTracks(q, token, 30),
+        searchLocalTracks(q)
+      ]);
+      console.log('Search results:', spotifyRes, localSongs);
+
+      if (!spotifyRes || !spotifyRes.tracks) {
         throw new Error('Invalid response from Spotify API');
       }
-      
-      const tracks = res.tracks.items || [];
-      setResults(tracks);
-      
-      // Fetch recommendations based on top search results
-      if (tracks.length > 0) {
-        fetchRecommendations(tracks);
+
+      const spotifyTracks = spotifyRes.tracks.items || [];
+      const allTracks = [...localSongs, ...spotifyTracks];
+
+      setResults(allTracks);
+
+      // Fetch recommendations based on top search results (only Spotify tracks)
+      if (spotifyTracks.length > 0) {
+        fetchRecommendations(spotifyTracks);
       }
     } catch (error) {
       console.error('Search error:', error);
       let errorMessage = 'Search failed: ' + (error.message || 'Unknown error');
-      
+
       // Handle specific error cases
       if (error.message.includes('401')) {
         errorMessage = 'Session expired. Please sign in again.';
       } else if (error.message.includes('rate limit')) {
         errorMessage = 'Too many requests. Please try again later.';
       }
-      
+
       setErr(errorMessage);
     } finally {
       setLoading(false);
@@ -96,12 +105,12 @@ export default function Search() {
 
   const fetchRecommendations = async (tracks) => {
     if (!token || tracks.length === 0) return;
-    
+
     setLoadingRecommendations(true);
     try {
       // Use top 3-5 tracks as seed tracks for recommendations
       const seedTracks = tracks.slice(0, 5).map(t => t.id).filter(Boolean);
-      
+
       // Also get seed artists from top tracks
       const seedArtists = [];
       tracks.slice(0, 3).forEach(track => {
@@ -119,7 +128,7 @@ export default function Search() {
           seedArtists: seedArtists.slice(0, 2),
           limit: 20,
         });
-        
+
         // Filter out tracks that are already in search results
         const resultIds = new Set(tracks.map(t => t.id));
         const filteredRecs = (recData.tracks || []).filter(t => !resultIds.has(t.id));

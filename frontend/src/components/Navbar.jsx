@@ -10,7 +10,8 @@ export default function Navbar() {
   return (
     <nav className="w-full bg-gray-900 border-b border-gray-800 px-6 py-4">
       <div className="max-w-7xl mx-auto flex items-center justify-between">
-        <Link to="/" className="font-bold text-xl text-white hover:text-accent transition-colors">
+        <Link to="/" className="font-bold text-xl text-primary hover:text-accent transition-colors flex items-center gap-2">
+          <span className="text-primary">🎵</span>
           Rhythmic Tunes
         </Link>
         <div className="flex items-center gap-4">

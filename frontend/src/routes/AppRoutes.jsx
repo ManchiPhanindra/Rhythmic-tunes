@@ -9,6 +9,8 @@ import Playlists from '../pages/Playlists';
 import Profile from '../pages/Profile';
 import LikedSongs from '../pages/LikedSongs';
 import Library from '../pages/Library';
+import CreatePlaylist from '../pages/CreatePlaylist';
+import LocalPlaylists from '../pages/LocalPlaylists';
 import NotFound from '../pages/NotFound';
 
 export default function AppRoutes() {
@@ -22,7 +24,8 @@ export default function AppRoutes() {
       <Route path="/profile" element={<Profile />} />
       <Route path="/liked" element={<LikedSongs />} />
       <Route path="/library" element={<Library />} />
-      <Route path="/create-playlist" element={<Playlists />} />
+      <Route path="/create-playlist" element={<CreatePlaylist />} />
+      <Route path="/local-playlists" element={<LocalPlaylists />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );
